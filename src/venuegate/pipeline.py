@@ -1,4 +1,4 @@
-from dataclasses import replace
+from dataclasses import asdict, replace
 import json
 from pathlib import Path
 
@@ -10,6 +10,8 @@ from .gate_backtest import service as calibration_service
 from .venue_shift import service as monitor_service
 from .usher_capacity import service as dispatch_service
 from .entrance_register import service as audit_service
+from .shift_handover import service as handover_service
+from .shift_handover import evidence as handover_evidence
 from .ticket_windows import contracts as window_contract
 
 PRESET = Path(__file__).resolve().parents[2] / 'sample_data' / 'entry_rotations_sample.json'
@@ -20,7 +22,8 @@ MODULES = (('entry_rotations', '入口排班'),
  ('gate_backtest', '入场回放'),
  ('venue_shift', '入口偏移'),
  ('usher_capacity', '核验分派'),
- ('entrance_register', '值班登记'))
+ ('entrance_register', '值班登记'),
+ ('shift_handover', '值班交接'))
 DISPLAY = {'title': '展馆核验口调度台',
  'object_name': '半小时批次',
  'unit': '人',
@@ -105,7 +108,7 @@ def calibrate_cell(source, oversight):
     return parameters,verified,output
 
 
-def execute(documents, capacity=12, mode='balanced', *, as_of=96):
+def execute(documents, capacity=12, mode='balanced', *, as_of=96, late_actuals=()):
     intake, windows, state = worksheet(documents,as_of)
     features = feature_service.transform_windows(windows,state)
     kernel, fitted_calibration, (recent, shift) = calibrate_cell(features, state)
@@ -132,6 +135,9 @@ def execute(documents, capacity=12, mode='balanced', *, as_of=96):
     sector = calibration_service.sector_replay(evaluated, 155)
     operating_shift = monitor_service.shop_floor_shift(features.train, features.live)
     field_evidence = audit_service.sign_field_evidence(row_list, allocation)
+    handover = handover_service.build_handover(
+        rows=row_list, jobs=allocation.jobs, records=intake.entries, allocation=allocation,
+        policy=allocation.policy, shift_day=as_of, as_of=as_of, receipt=closed, late_actuals=tuple(late_actuals))
     features_glance = feature_service.feature_evidence(state) + feature_service.measure_review(features)
     weight_rows = [{'量测': key, '取值': value} for key, value in kernel.evidence]
     ignored = [issue.evidence() for issue in intake.issues]
@@ -144,6 +150,12 @@ def execute(documents, capacity=12, mode='balanced', *, as_of=96):
         stage_at(5, f'{drift.status} · {len(drift.domain)} 张单据需外推判读', monitor_service.shift_evidence(drift, coverage) + operating_shift),
         stage_at(6, f'本班占用 {allocation.capacity-allocation.balance} / {allocation.capacity} 个工位单位', dispatch_service.action_evidence(allocation) + dispatch_service.operating_group(checked_live, allocation)),
         stage_at(7, f'处置凭证 {closed.stamp} · 额度守恒', audit_service.reconciliation_evidence(closed) + field_evidence['执行业务单']),
+        stage_at(8, f'交接清册 {handover.book_id} · {handover.sealing} · 承接 {handover.tally.carry_demand} 工位，下一班余 {handover.tally.next_available}',
+                 handover_evidence.handover_evidence(handover)
+                 + [{'交接段': '承接清册', **row} for row in handover_evidence.carry_rows(handover)]
+                 + [{'交接段': '工位变化', **row} for row in handover_evidence.seat_rows(handover)]
+                 + [{'交接段': '迟到实绩调整', **row} for row in handover_evidence.late_rows(handover)]
+                 + [{'封存依据': item} for item in handover.seal_basis]),
     ]
     details[6]['operating_rows'] = operating_rows
     details[6]['operating_title'] = '换场尾队安排'
@@ -169,7 +181,16 @@ def execute(documents, capacity=12, mode='balanced', *, as_of=96):
  'rain_mm': ('短时雨量', 'mm'),
  'turnstiles': ('现有核验口', '个'),
  'transfer_min': ('两展换场间隔', 'min'),
- 'bus_eta': ('团客平均到达', 'min')}, 'metrics': overview, 'performance': replay_metrics(performance), 'rows': row_list, 'series': points}
+ 'bus_eta': ('团客平均到达', 'min')}, 'metrics': overview, 'performance': replay_metrics(performance), 'rows': row_list, 'series': points,
+              'handover': {'book_id': handover.book_id, 'revision': handover.revision, 'sealing': handover.sealing,
+                           'signable': handover.signable, 'run_id': handover.run_id,
+                           'tally': asdict(handover.tally),
+                           'orders': [asdict(order) for order in handover.orders],
+                           'seat_changes': [asdict(delta) for delta in handover.seat_changes],
+                           'late_adjustments': [asdict(item) for item in handover.late_adjustments],
+                           'seal_basis': list(handover.seal_basis),
+                           'content_digest': handover.content_digest, 'late_digest': handover.late_digest,
+                           'signed': handover.signed, 'signoff': handover.signoff}}
     return overview_report
 
 

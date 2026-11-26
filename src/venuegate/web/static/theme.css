@@ -156,3 +156,16 @@ tr:hover td { background: var(--wash); }
   .console .terminal { border-left: 1px dashed var(--line); }
   .console .queue .table-scroll { max-height: 248px; }
 }
+
+/* 值班交接清册 */
+.handover-banner { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: baseline;
+  padding: 10px var(--pad); border: 1px solid var(--line); border-radius: var(--radius);
+  margin: var(--gap) 0; background: var(--wash); }
+.handover-banner[data-sealing=SEAL_ON_TIME] strong { color: var(--accent); }
+.handover-banner[data-sealing=WAIT_FOR_MATURITY] strong,
+.handover-banner[data-sealing=CAPACITY_SHORTFALL] strong { color: var(--hold-color, #ad4a38); }
+.sign-line { display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+  padding: 14px var(--pad); margin-block-start: var(--gap); border-block-start: 1px solid var(--line); }
+.sign-line input { min-width: 220px; padding: 7px 10px; }
+.sign-line button { padding: 8px 16px; background: var(--accent); border-color: var(--accent);
+  color: var(--button-text, #fff); font-weight: 700; border-radius: var(--radius); }

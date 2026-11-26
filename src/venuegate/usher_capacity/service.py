@@ -117,7 +117,7 @@ def allocate(assessments, attention, policy):
         raise ArithmeticError('仍有未处理的候选')
     triaged.update(desk.entries)
     rowlist=sorted(triaged.values(),key=lambda job: (job.state!='已分派',job.state=='观察',-job.priority,job.key))
-    return Plan(tuple(rowlist),policy.capacity,desk.remainder,tuple(sorted(desk.load.items())))
+    return Plan(tuple(rowlist),policy.capacity,desk.remainder,tuple(sorted(desk.load.items())),policy)
 
 
 def plan_jobs(assessments, attention, capacity, mode='balanced'):

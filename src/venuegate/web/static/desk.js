@@ -98,6 +98,77 @@ function renderMeasurements(card, row) {
     }
 }
 
+function showHandover(card) {
+    const handover = ledger.handover;
+    const tally = handover.tally;
+    const verdictName = {RULE_HOLD:'现场补证（不占工位）', WAIT_MATURITY:'待实绩承接', TAKE_OVER:'下一班承接', CLEARED_LATE:'迟到核清'};
+    const sealingName = {SEAL_ON_TIME:'按时封存·可签收', WAIT_FOR_MATURITY:'等待实绩补齐', CAPACITY_SHORTFALL:'工位缺口待裁决'};
+    const banner = node('div',undefined,'handover-banner');
+    banner.dataset.sealing = handover.sealing;
+    banner.append(node('strong', `封存裁决：${sealingName[handover.sealing] ?? handover.sealing}`));
+    banner.append(node('span', `清册 ${handover.book_id} · 第 ${handover.revision} 版 · 关联凭证 ${handover.run_id}`));
+    card.append(banner);
+
+    const kpis = node('dl',undefined,'record-fields');
+    [['下一班工位总额',tally.shift_capacity],['本班已用工位',tally.current_used],
+     ['承接单数',tally.carry_orders],['承接占用工位',tally.carry_demand],
+     ['现场补证单数',tally.rule_hold_orders],['迟到核清单数',tally.cleared_orders],
+     ['等待实绩单数',tally.waiting_orders],['下一班可用工位',tally.next_available]].forEach(([label,value]) => {
+        kpis.append(node('dt',label), node('dd',value));
+    });
+    card.append(node('h3','交接工位对账','inner-heading'), kpis);
+
+    const carries = handover.orders.map(order => ({
+        单号: order.key, 作业区: order.cohort, 原处置: order.state, 裁决: verdictName[order.verdict] ?? order.verdict,
+        预测区间: order.interval, 当班特征: order.drivers, 承接工位: order.reserved_seats,
+        迟到实绩: order.late_outcome ?? '—', 转人工原因: order.transfer_reason, 承接依据: order.basis}));
+    card.append(node('h3','承接清册与承接依据','inner-heading'));
+    showTables(card, carries, {linkKey:'单号', choose: inspect});
+
+    card.append(node('h3','交接前后工位变化','inner-heading'));
+    showTables(card, handover.seat_changes.map(delta => ({
+        作业区: delta.cohort, 下一班分区额度: delta.quota, 交接前本班可用: delta.before_available,
+        承接预占: delta.reserved, 分区缺口: delta.group_shortfall, 现场补证单: delta.rule_holds,
+        交接后下一班可用: delta.after_available})));
+
+    if (handover.late_adjustments.length) {
+        card.append(node('h3','迟到实绩对承接额的调整','inner-heading'));
+        showTables(card, handover.late_adjustments.map(item => ({
+            单号: item.key, 作业区: item.cohort, 原预测: item.prior_estimate, 迟到实绩: item.late_outcome,
+            原承接工位: item.prior_seats, 修订后工位: item.revised_seats, 说明: item.note})));
+    }
+
+    const basis = node('details',undefined,'rejected');
+    basis.append(node('summary','封存裁决依据'));
+    showTables(basis, handover.seal_basis.map(item => ({封存依据: item})));
+    card.append(basis);
+
+    const signLine = node('div',undefined,'sign-line');
+    const signer = node('input');
+    signer.type = 'text'; signer.maxLength = 64; signer.placeholder = '签收人工号/姓名';
+    const signBtn = node('button','签收交接清册');
+    signBtn.type = 'button';
+    signBtn.disabled = !handover.signable;
+    signBtn.addEventListener('click', async () => {
+        signBtn.disabled = true;
+        try {
+            const response = await fetch(`${endpoint}/handover/sign`, {
+                method:'POST', headers:{'Content-Type':'application/json'},
+                body: JSON.stringify({book_id: handover.book_id, content_digest: handover.content_digest,
+                                      signer: signer.value.trim(), signable: handover.signable})});
+            const result = await response.json();
+            if (!response.ok) throw new Error(result.message || '签收失败');
+            appendStatus(`清册 ${result.book_id} 已由 ${result.signer} 签收（${result.marker}）`);
+            signBtn.textContent = '已签收';
+        } catch (error) {
+            appendStatus(error.message, true);
+            signBtn.disabled = !handover.signable;
+        }
+    });
+    signLine.append(node('span', handover.signable ? '清册可签收' : '实绩未齐或工位有缺口，暂不能签收'), signer, signBtn);
+    card.append(signLine);
+}
+
 function showDetail() {
     const card = byId('detail-content');
     card.replaceChildren();
@@ -120,6 +191,10 @@ function showDetail() {
     const panel = ledger.sections[focus];
     byId('detail-title').textContent = panel.title;
     byId('detail-note').textContent = panel.summary;
+    if (panel.key === 'shift_handover') {
+        showHandover(card);
+        return;
+    }
     if (panel.operating_rows?.length) {
         const plan = node('details',undefined,'rejected');
         plan.append(node('summary',`${panel.operating_title} · ${panel.operating_rows.length} 条`));
